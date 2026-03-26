@@ -12,6 +12,7 @@ import {
   COLORS,
   PIECES,
 } from "../lib/chessLogic";
+import { getBestChessMove } from "../lib/chessAI";
 
 const SQUARE_SIZE = 1;
 const BOARD_OFFSET = 3.5;
@@ -287,12 +288,19 @@ export default function ChessGame() {
   const [gameStatus, setGameStatus] = useState({ status: 'playing', winner: null });
   const [message, setMessage] = useState('');
 
+  // AI state
+  const [vsAI, setVsAI] = useState(false);
+  const [difficulty, setDifficulty] = useState('medium');
+  const [aiThinking, setAiThinking] = useState(false);
+
   const boardRef = useRef(board);
   const turnRef = useRef(currentTurn);
   const selectedRef = useRef(selected);
   const legalMovesRef = useRef(legalMoves);
   const lastMoveRef = useRef(lastMove);
   const gameStatusRef = useRef(gameStatus);
+  const vsAIRef = useRef(vsAI);
+  const difficultyRef = useRef(difficulty);
 
   useEffect(() => { boardRef.current = board; }, [board]);
   useEffect(() => { turnRef.current = currentTurn; }, [currentTurn]);
@@ -300,6 +308,35 @@ export default function ChessGame() {
   useEffect(() => { legalMovesRef.current = legalMoves; }, [legalMoves]);
   useEffect(() => { lastMoveRef.current = lastMove; }, [lastMove]);
   useEffect(() => { gameStatusRef.current = gameStatus; }, [gameStatus]);
+  useEffect(() => { vsAIRef.current = vsAI; }, [vsAI]);
+  useEffect(() => { difficultyRef.current = difficulty; }, [difficulty]);
+
+  // ── AI turn trigger ────────────────────────────────────────────────────────
+  useEffect(() => {
+    if (!vsAI) return;
+    if (currentTurn !== COLORS.BLACK) return;
+    if (gameStatus.status === 'checkmate' || gameStatus.status === 'stalemate') return;
+
+    setAiThinking(true);
+    const timer = setTimeout(() => {
+      const move = getBestChessMove(board, lastMove, difficulty);
+      if (move) {
+        const [fr, fc, tr, tc] = move;
+        const newBoard = applyMove(board, [fr, fc], [tr, tc], lastMove);
+        const newLastMove = { from: [fr, fc], to: [tr, tc], piece: board[fr][fc] };
+        const newStatus = getGameStatus(newBoard, COLORS.WHITE, newLastMove);
+        setBoard(newBoard);
+        setLastMove(newLastMove);
+        setCurrentTurn(COLORS.WHITE);
+        setSelected(null);
+        setLegalMoves([]);
+        setGameStatus(newStatus);
+      }
+      setAiThinking(false);
+    }, 300); // small delay so the board update renders first
+
+    return () => clearTimeout(timer);
+  }, [vsAI, currentTurn, board, lastMove, difficulty, gameStatus.status]);
 
   useEffect(() => {
     if (gameStatus.status === 'checkmate') {
@@ -308,10 +345,12 @@ export default function ChessGame() {
       setMessage('Stalemate! Draw.');
     } else if (gameStatus.status === 'check') {
       setMessage(`${currentTurn === COLORS.WHITE ? 'White' : 'Black'} is in check!`);
+    } else if (vsAI && currentTurn === COLORS.BLACK) {
+      setMessage('AI is thinking…');
     } else {
       setMessage(`${currentTurn === COLORS.WHITE ? 'White' : 'Black'}'s turn`);
     }
-  }, [gameStatus, currentTurn]);
+  }, [gameStatus, currentTurn, vsAI]);
 
   // ── Init Three.js scene ──────────────────────────────────────────────────
   useEffect(() => {
@@ -603,6 +642,8 @@ export default function ChessGame() {
 
     const status = gameStatusRef.current.status;
     if (status === 'checkmate' || status === 'stalemate') return;
+    // Block clicks when AI is thinking or it's AI's turn
+    if (vsAIRef.current && turnRef.current === COLORS.BLACK) return;
 
     const rect = mount.getBoundingClientRect();
     mouseRef.current.x = ((e.clientX - rect.left) / rect.width) * 2 - 1;
@@ -669,9 +710,17 @@ export default function ChessGame() {
     setLegalMoves([]);
     setLastMove(null);
     setGameStatus({ status: 'playing', winner: null });
+    setAiThinking(false);
   };
 
   const isOver = gameStatus.status === 'checkmate' || gameStatus.status === 'stalemate';
+
+  const statusBg =
+    gameStatus.status === 'checkmate' ? 'rgba(180,30,30,0.75)' :
+    gameStatus.status === 'stalemate' ? 'rgba(160,140,0,0.75)' :
+    gameStatus.status === 'check' ? 'rgba(200,100,0,0.75)' :
+    aiThinking ? 'rgba(80,60,160,0.75)' :
+    currentTurn === COLORS.WHITE ? 'rgba(250,240,220,0.12)' : 'rgba(30,30,50,0.75)';
 
   return (
     <div className="flex flex-col h-screen" style={{ background: '#0d1117' }}>
@@ -683,19 +732,61 @@ export default function ChessGame() {
           <span className="font-bold text-lg" style={{ color: '#e8d5b0', letterSpacing: '0.04em' }}>3D Chess</span>
         </div>
         <div className="flex items-center gap-3">
-          <span className={`text-sm font-semibold px-3 py-1 rounded-full ${
-            gameStatus.status === 'checkmate' ? 'text-red-200' :
-            gameStatus.status === 'stalemate' ? 'text-yellow-200' :
-            gameStatus.status === 'check' ? 'text-orange-200' :
-            currentTurn === COLORS.WHITE ? 'text-white' : 'text-neutral-300'
-          }`} style={{
-            background: gameStatus.status === 'checkmate' ? 'rgba(180,30,30,0.7)' :
-              gameStatus.status === 'stalemate' ? 'rgba(160,140,0,0.7)' :
-              gameStatus.status === 'check' ? 'rgba(200,100,0,0.7)' :
-              currentTurn === COLORS.WHITE ? 'rgba(250,240,220,0.15)' : 'rgba(30,30,50,0.7)',
-            border: '1px solid rgba(255,255,255,0.1)'
+          {/* Mode toggle */}
+          <div className="flex rounded overflow-hidden text-xs font-semibold" style={{ border: '1px solid rgba(255,255,255,0.12)' }}>
+            <button
+              onClick={() => { setVsAI(false); resetGame(); }}
+              style={{
+                padding: '4px 10px',
+                background: !vsAI ? 'rgba(200,168,120,0.3)' : 'transparent',
+                color: !vsAI ? '#e8d5b0' : '#667',
+                transition: 'all 0.15s',
+              }}
+            >2P</button>
+            <button
+              onClick={() => { setVsAI(true); resetGame(); }}
+              style={{
+                padding: '4px 10px',
+                background: vsAI ? 'rgba(100,80,200,0.4)' : 'transparent',
+                color: vsAI ? '#ccbbff' : '#667',
+                transition: 'all 0.15s',
+              }}
+            >vs AI</button>
+          </div>
+
+          {/* Difficulty */}
+          {vsAI && (
+            <select
+              value={difficulty}
+              onChange={e => { setDifficulty(e.target.value); resetGame(); }}
+              style={{
+                background: 'rgba(255,255,255,0.07)',
+                color: '#c8b8a0',
+                border: '1px solid rgba(255,255,255,0.12)',
+                borderRadius: 4,
+                padding: '3px 6px',
+                fontSize: 12,
+                cursor: 'pointer',
+              }}
+            >
+              <option value="easy">Easy</option>
+              <option value="medium">Medium</option>
+              <option value="hard">Hard</option>
+            </select>
+          )}
+
+          <span className="text-sm font-semibold px-3 py-1 rounded-full" style={{
+            background: statusBg,
+            color: gameStatus.status === 'checkmate' ? '#ffaaaa' :
+                   gameStatus.status === 'stalemate' ? '#ffe680' :
+                   gameStatus.status === 'check' ? '#ffd0a0' :
+                   aiThinking ? '#ccbbff' :
+                   currentTurn === COLORS.WHITE ? '#fff8ee' : '#aaaacc',
+            border: '1px solid rgba(255,255,255,0.1)',
+            minWidth: 120,
+            textAlign: 'center',
           }}>
-            {message}
+            {aiThinking ? '🤖 Thinking…' : message}
           </span>
           <button
             onClick={resetGame}

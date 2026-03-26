@@ -11,6 +11,7 @@ import {
   getGameStatus,
   COLORS,
 } from "../lib/checkersLogic";
+import { getBestCheckersMove } from "../lib/checkersAI";
 
 const SQUARE_SIZE = 1;
 const BOARD_OFFSET = 3.5;
@@ -166,12 +167,19 @@ export default function CheckersGame() {
   const [gameStatus, setGameStatus] = useState({ status: 'playing', winner: null });
   const [message, setMessage] = useState("Red's turn");
 
+  // AI state
+  const [vsAI, setVsAI] = useState(false);
+  const [difficulty, setDifficulty] = useState('medium');
+  const [aiThinking, setAiThinking] = useState(false);
+
   const boardRef = useRef(board);
   const turnRef = useRef(currentTurn);
   const selectedRef = useRef(selected);
   const legalMovesForSelectedRef = useRef(legalMovesForSelected);
   const allLegalMovesRef = useRef(allLegalMoves);
   const gameStatusRef = useRef(gameStatus);
+  const vsAIRef = useRef(vsAI);
+  const difficultyRef = useRef(difficulty);
 
   useEffect(() => { boardRef.current = board; }, [board]);
   useEffect(() => { turnRef.current = currentTurn; }, [currentTurn]);
@@ -179,14 +187,45 @@ export default function CheckersGame() {
   useEffect(() => { legalMovesForSelectedRef.current = legalMovesForSelected; }, [legalMovesForSelected]);
   useEffect(() => { allLegalMovesRef.current = allLegalMoves; }, [allLegalMoves]);
   useEffect(() => { gameStatusRef.current = gameStatus; }, [gameStatus]);
+  useEffect(() => { vsAIRef.current = vsAI; }, [vsAI]);
+  useEffect(() => { difficultyRef.current = difficulty; }, [difficulty]);
+
+  // ── AI turn trigger ──────────────────────────────────────────────────────
+  useEffect(() => {
+    if (!vsAI) return;
+    if (currentTurn !== COLORS.BLACK) return;
+    if (gameStatus.status === 'gameover') return;
+
+    setAiThinking(true);
+    const timer = setTimeout(() => {
+      const move = getBestCheckersMove(board, difficulty);
+      if (move) {
+        const newBoard = applyMove(board, move);
+        const nextTurn = COLORS.RED;
+        const status = getGameStatus(newBoard, nextTurn);
+        const newAllMoves = getAllMoves(newBoard, nextTurn);
+        setBoard(newBoard);
+        setCurrentTurn(nextTurn);
+        setSelected(null);
+        setLegalMovesForSelected([]);
+        setAllLegalMoves(newAllMoves);
+        setGameStatus(status);
+      }
+      setAiThinking(false);
+    }, 300);
+
+    return () => clearTimeout(timer);
+  }, [vsAI, currentTurn, board, difficulty, gameStatus.status]);
 
   useEffect(() => {
     if (gameStatus.status === 'gameover') {
       setMessage(`${gameStatus.winner === COLORS.RED ? 'Red' : 'Black'} wins!`);
+    } else if (vsAI && currentTurn === COLORS.BLACK) {
+      setMessage('AI is thinking…');
     } else {
       setMessage(`${currentTurn === COLORS.RED ? 'Red' : 'Black'}'s turn`);
     }
-  }, [gameStatus, currentTurn]);
+  }, [gameStatus, currentTurn, vsAI]);
 
   // ── Init scene ───────────────────────────────────────────────────────────
   useEffect(() => {
@@ -419,6 +458,8 @@ export default function CheckersGame() {
     const scene = sceneRef.current;
     if (!mount || !renderer || !camera || !scene) return;
     if (gameStatusRef.current.status === 'gameover') return;
+    // Block clicks when AI is thinking or it's AI's turn
+    if (vsAIRef.current && turnRef.current === COLORS.BLACK) return;
 
     const rect = mount.getBoundingClientRect();
     mouseRef.current.x = ((e.clientX - rect.left) / rect.width) * 2 - 1;
@@ -496,6 +537,7 @@ export default function CheckersGame() {
     setLegalMovesForSelected([]);
     setAllLegalMoves(getAllMoves(initial, COLORS.RED));
     setGameStatus({ status: 'playing', winner: null });
+    setAiThinking(false);
   };
 
   let redCount = 0, blackCount = 0;
@@ -508,6 +550,16 @@ export default function CheckersGame() {
 
   const isOver = gameStatus.status === 'gameover';
 
+  const statusBg =
+    isOver ? 'rgba(180,150,0,0.65)' :
+    aiThinking ? 'rgba(80,60,160,0.75)' :
+    currentTurn === COLORS.RED ? 'rgba(160,30,30,0.65)' : 'rgba(20,20,40,0.75)';
+
+  const statusColor =
+    isOver ? '#ffe680' :
+    aiThinking ? '#ccbbff' :
+    currentTurn === COLORS.RED ? '#ffaaaa' : '#aaaacc';
+
   return (
     <div className="flex flex-col h-screen" style={{ background: '#0d1117' }}>
       {/* Header */}
@@ -518,13 +570,57 @@ export default function CheckersGame() {
           <span className="font-bold text-lg" style={{ color: '#e8d5b0', letterSpacing: '0.04em' }}>3D Checkers</span>
         </div>
         <div className="flex items-center gap-3">
+          {/* Mode toggle */}
+          <div className="flex rounded overflow-hidden text-xs font-semibold" style={{ border: '1px solid rgba(255,255,255,0.12)' }}>
+            <button
+              onClick={() => { setVsAI(false); resetGame(); }}
+              style={{
+                padding: '4px 10px',
+                background: !vsAI ? 'rgba(200,168,120,0.3)' : 'transparent',
+                color: !vsAI ? '#e8d5b0' : '#667',
+                transition: 'all 0.15s',
+              }}
+            >2P</button>
+            <button
+              onClick={() => { setVsAI(true); resetGame(); }}
+              style={{
+                padding: '4px 10px',
+                background: vsAI ? 'rgba(100,80,200,0.4)' : 'transparent',
+                color: vsAI ? '#ccbbff' : '#667',
+                transition: 'all 0.15s',
+              }}
+            >vs AI</button>
+          </div>
+
+          {/* Difficulty */}
+          {vsAI && (
+            <select
+              value={difficulty}
+              onChange={e => { setDifficulty(e.target.value); resetGame(); }}
+              style={{
+                background: 'rgba(255,255,255,0.07)',
+                color: '#c8b8a0',
+                border: '1px solid rgba(255,255,255,0.12)',
+                borderRadius: 4,
+                padding: '3px 6px',
+                fontSize: 12,
+                cursor: 'pointer',
+              }}
+            >
+              <option value="easy">Easy</option>
+              <option value="medium">Medium</option>
+              <option value="hard">Hard</option>
+            </select>
+          )}
+
           <span className="text-sm font-semibold px-3 py-1 rounded-full" style={{
-            background: isOver ? 'rgba(180,150,0,0.6)' :
-              currentTurn === COLORS.RED ? 'rgba(160,30,30,0.6)' : 'rgba(20,20,40,0.7)',
-            color: isOver ? '#ffe680' : currentTurn === COLORS.RED ? '#ffaaaa' : '#aaaacc',
-            border: '1px solid rgba(255,255,255,0.1)'
+            background: statusBg,
+            color: statusColor,
+            border: '1px solid rgba(255,255,255,0.1)',
+            minWidth: 120,
+            textAlign: 'center',
           }}>
-            {message}
+            {aiThinking ? '🤖 Thinking…' : message}
           </span>
           <button
             onClick={resetGame}
@@ -547,11 +643,12 @@ export default function CheckersGame() {
           <span style={{ display: 'inline-block', width: 12, height: 12, borderRadius: '50%', background: '#1a1410', border: '1px solid #555' }} />
           Black: {blackCount}
         </span>
-        <span style={{ color: '#445', fontSize: 11 }}>Blue ring = selectable · Green = move · Red = capture</span>
+        {vsAI && <span style={{ color: '#7766aa', fontSize: 11 }}>You play Red · AI plays Black</span>}
+        {!vsAI && <span style={{ color: '#445', fontSize: 11 }}>Blue ring = selectable · Green = move · Red = capture</span>}
       </div>
 
       {/* 3D Viewport */}
-      <div ref={mountRef} className="flex-1" style={{ cursor: isOver ? 'default' : 'pointer' }} />
+      <div ref={mountRef} className="flex-1" style={{ cursor: (isOver || (vsAI && currentTurn === COLORS.BLACK)) ? 'default' : 'pointer' }} />
     </div>
   );
 }
